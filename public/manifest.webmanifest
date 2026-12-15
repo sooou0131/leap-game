@@ -1,0 +1,32 @@
+{
+  "name": "LEAP Master — 英単語スピード暗記",
+  "short_name": "LEAP Master",
+  "description": "必携英単語LEAP全2,300語を1から順に・範囲指定で完璧に覚える2レーン黒板スピード暗記ゲーム",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#1E563F",
+  "background_color": "#F7F8F5",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

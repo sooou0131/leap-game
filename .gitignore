@@ -1,0 +1,10 @@
+node_modules
+dist
+.DS_Store
+scripts/leap_raw.json
+scripts/leap_borders.json
+scripts/leap_page_y0s.json
+scripts/leap_row_targets.json
+scripts/extract_leap_bin
+*.log
+*.tsbuildinfo

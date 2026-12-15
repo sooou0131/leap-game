@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#1E563F"/>
+  <rect x="10" y="10" width="108" height="108" rx="18" fill="#184633"/>
+  <rect x="18" y="102" width="92" height="8" rx="3" fill="#8F6138"/>
+  <text x="64" y="64" text-anchor="middle" fill="#F5FAF6" font-family="system-ui, sans-serif" font-weight="700" font-size="34">LEAP</text>
+  <text x="64" y="88" text-anchor="middle" fill="#FCDE6B" font-family="system-ui, sans-serif" font-weight="600" font-size="13">2300 MASTER</text>
+</svg>
