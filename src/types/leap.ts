@@ -122,3 +122,23 @@ export interface SessionSummary {
   deltas: RoundWordDelta[];
   completedAt: number;
 }
+
+export interface SyncPayload {
+  version: 1;
+  progress: ProgressMap;
+  stats: StudyStats;
+  settings: UserSettings;
+  settingsUpdatedAt: number;
+  resetAt: number;
+  updatedAt: number;
+}
+
+export interface SyncMeta {
+  settingsUpdatedAt: number;
+  resetAt: number;
+  lastSyncedAt: number;
+  hasPendingChanges: boolean;
+}
+
+export type SyncStatus = 'unpaired' | 'idle' | 'syncing' | 'pending' | 'error';
+

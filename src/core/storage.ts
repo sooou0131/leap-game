@@ -1,8 +1,10 @@
-import type { ProgressMap, StudyStats, UserSettings, WordProgress } from '../types/leap';
+import type { ProgressMap, StudyStats, SyncMeta, UserSettings, WordProgress } from '../types/leap';
 
 const PROGRESS_KEY = 'leap_master_progress_v1';
 const SETTINGS_KEY = 'leap_master_settings_v1';
 const STATS_KEY = 'leap_master_stats_v1';
+const SYNC_KEY_STORAGE = 'leap_master_sync_key_v1';
+const SYNC_META_STORAGE = 'leap_master_sync_meta_v1';
 
 export function getLocalDateString(d = new Date()): string {
   const y = d.getFullYear();
@@ -185,4 +187,43 @@ export function clearAllData(): void {
   localStorage.removeItem(PROGRESS_KEY);
   localStorage.removeItem(SETTINGS_KEY);
   localStorage.removeItem(STATS_KEY);
+}
+
+export function loadSyncKey(): string {
+  try {
+    return localStorage.getItem(SYNC_KEY_STORAGE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveSyncKey(key: string): void {
+  if (!key) {
+    localStorage.removeItem(SYNC_KEY_STORAGE);
+  } else {
+    localStorage.setItem(SYNC_KEY_STORAGE, key);
+  }
+}
+
+export function createDefaultSyncMeta(): SyncMeta {
+  return {
+    settingsUpdatedAt: 0,
+    resetAt: 0,
+    lastSyncedAt: 0,
+    hasPendingChanges: false,
+  };
+}
+
+export function loadSyncMeta(): SyncMeta {
+  try {
+    const raw = localStorage.getItem(SYNC_META_STORAGE);
+    if (!raw) return createDefaultSyncMeta();
+    return { ...createDefaultSyncMeta(), ...JSON.parse(raw) };
+  } catch {
+    return createDefaultSyncMeta();
+  }
+}
+
+export function saveSyncMeta(meta: SyncMeta): void {
+  localStorage.setItem(SYNC_META_STORAGE, JSON.stringify(meta));
 }

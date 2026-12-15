@@ -1,5 +1,6 @@
 node_modules
 dist
+.wrangler
 .DS_Store
 scripts/leap_raw.json
 scripts/leap_borders.json

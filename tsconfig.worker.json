@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": [
+    "worker",
+    "src/core/syncMerge.ts",
+    "src/types/leap.ts",
+    "worker-configuration.d.ts"
+  ]
+}

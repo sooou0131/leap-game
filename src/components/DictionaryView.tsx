@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Download, Search, Smartphone, Trash2, Upload, Volume2 } from 'lucide-react';
-import type { LeapWord, MasteryTier, ProgressMap, StudyStats, UserSettings } from '../types/leap';
+import { Cloud, Download, Search, Smartphone, Trash2, Upload, Volume2 } from 'lucide-react';
+import type { LeapWord, MasteryTier, ProgressMap, StudyStats, SyncStatus, UserSettings } from '../types/leap';
 import { exportBackupJson, parseAndValidateBackup } from '../core/storage';
 import { getWordTier, summarizeTierCounts } from '../core/srs';
 import { speakEnglish } from '../audio/speech';
@@ -13,6 +13,9 @@ interface DictionaryViewProps {
   settings: UserSettings;
   canInstallPwa: boolean;
   isInstalledPwa: boolean;
+  syncKey: string;
+  syncStatus: SyncStatus;
+  onOpenSyncModal: () => void;
   onPromptInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onImportBackup: (progress: ProgressMap, stats: StudyStats, settings: UserSettings) => void;
@@ -35,6 +38,9 @@ export function DictionaryView({
   settings,
   canInstallPwa,
   isInstalledPwa,
+  syncKey,
+  syncStatus,
+  onOpenSyncModal,
   onPromptInstall,
   onUpdateSettings,
   onImportBackup,
@@ -135,6 +141,27 @@ export function DictionaryView({
           </div>
         </Card>
       </div>
+
+      {/* Cloud Sync Card */}
+      <Card>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Cloud size={17} color="var(--brand)" />
+              <span>スマホ・PC クラウド自動同期</span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+              {syncKey
+                ? `連携中（${syncStatus === 'pending' ? '未送信あり' : syncStatus === 'syncing' ? '同期中…' : '同期済み'}）— QRコードや同期コードで別端末と自動統合`
+                : '同じ同期コードでスマホとPCの学習進捗・苦手単語・ハイスコアを自動同期できます'}
+            </div>
+          </div>
+          <Button variant={syncKey ? 'secondary' : 'primary'} onClick={onOpenSyncModal}>
+            <Cloud size={16} />
+            <span>{syncKey ? '同期設定・QRコード' : '同期を設定する'}</span>
+          </Button>
+        </div>
+      </Card>
 
       {/* PWA Install & Backup */}
       <Card>

@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, Download, Layers, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, Cloud, Download, Layers, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import type {
   GameConfig,
   LeapWord,
   ProgressMap,
   SessionSummary,
   StudyStats,
+  SyncMeta,
+  SyncPayload,
+  SyncStatus,
   UserSettings,
 } from './types/leap';
 import {
@@ -15,12 +18,24 @@ import {
   loadProgress,
   loadSettings,
   loadStats,
+  loadSyncKey,
+  loadSyncMeta,
   recordCustomRange,
   saveProgress,
   saveSettings,
   saveStats,
+  saveSyncKey,
+  saveSyncMeta,
   updateStudyStreak,
 } from './core/storage';
+import { mergeSyncPayloads } from './core/syncMerge';
+import {
+  checkCloudProfile,
+  generateSyncCode,
+  isValidSyncCode,
+  normalizeSyncCode,
+  syncWithCloud,
+} from './core/syncClient';
 import { soundEngine } from './audio/soundEngine';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { Button, SegmentedControl } from './components/ui';
@@ -31,6 +46,7 @@ import { ArcadeGame } from './components/ArcadeGame';
 import { WeakDrill } from './components/WeakDrill';
 import { FlashcardMode } from './components/FlashcardMode';
 import { ResultScreen } from './components/ResultScreen';
+import { SyncModal } from './components/SyncModal';
 
 type AppTab = 'stages' | 'range' | 'dictionary';
 
@@ -43,12 +59,152 @@ export function App() {
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [stats, setStats] = useState<StudyStats>(() => loadStats());
 
+  const [syncKey, setSyncKey] = useState<string>(() => loadSyncKey());
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(() => loadSyncMeta());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    loadSyncKey() ? (loadSyncMeta().hasPendingChanges ? 'pending' : 'idle') : 'unpaired'
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+
   const [activeConfig, setActiveConfig] = useState<GameConfig | null>(null);
   const [runNonce, setRunNonce] = useState(0);
   const [lastSummary, setLastSummary] = useState<SessionSummary | null>(null);
 
   const { canPrompt, isInstalled, promptInstall } = usePwaInstall();
 
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  const syncKeyRef = useRef(syncKey);
+  syncKeyRef.current = syncKey;
+  const syncMetaRef = useRef(syncMeta);
+  syncMetaRef.current = syncMeta;
+
+  const syncInFlightRef = useRef(false);
+  const queuedSyncRef = useRef(false);
+  const localMutationSeqRef = useRef(0);
+  const debounceTimerRef = useRef<number | null>(null);
+
+  const buildCurrentSyncPayload = useCallback((): SyncPayload => {
+    const meta = syncMetaRef.current;
+    return {
+      version: 1,
+      progress: progressRef.current,
+      stats: statsRef.current,
+      settings: settingsRef.current,
+      settingsUpdatedAt: meta.settingsUpdatedAt,
+      resetAt: meta.resetAt,
+      updatedAt: Date.now(),
+    };
+  }, []);
+
+  const syncNow = useCallback(
+    async (explicitKey?: string): Promise<void> => {
+      const key = explicitKey ?? syncKeyRef.current;
+      if (!key) return;
+
+      if (syncInFlightRef.current) {
+        queuedSyncRef.current = true;
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      setSyncStatus('syncing');
+      setSyncError(null);
+      const seqBefore = localMutationSeqRef.current;
+
+      try {
+        const localPayload = buildCurrentSyncPayload();
+        const { payload: remoteMerged, updatedAt } = await syncWithCloud(key, localPayload);
+
+        // Merge with latest local state in case user studied while request was in flight
+        const latestLocal = buildCurrentSyncPayload();
+        const finalMerged =
+          seqBefore === localMutationSeqRef.current
+            ? remoteMerged
+            : mergeSyncPayloads(latestLocal, remoteMerged);
+
+        progressRef.current = finalMerged.progress;
+        statsRef.current = finalMerged.stats;
+        settingsRef.current = finalMerged.settings;
+
+        setProgress(finalMerged.progress);
+        setStats(finalMerged.stats);
+        setSettings(finalMerged.settings);
+
+        saveProgress(finalMerged.progress);
+        saveStats(finalMerged.stats);
+        saveSettings(finalMerged.settings);
+
+        soundEngine.configure({
+          sfxEnabled: finalMerged.settings.sfxEnabled,
+          bgmEnabled: finalMerged.settings.bgmEnabled,
+          sfxVolume: finalMerged.settings.sfxVolume,
+          bgmVolume: finalMerged.settings.bgmVolume,
+        });
+
+        const hasNewLocalChanges = seqBefore !== localMutationSeqRef.current;
+        const nextMeta: SyncMeta = {
+          settingsUpdatedAt: finalMerged.settingsUpdatedAt,
+          resetAt: finalMerged.resetAt,
+          lastSyncedAt: updatedAt || Date.now(),
+          hasPendingChanges: hasNewLocalChanges,
+        };
+        syncMetaRef.current = nextMeta;
+        setSyncMeta(nextMeta);
+        saveSyncMeta(nextMeta);
+        setSyncStatus(hasNewLocalChanges ? 'pending' : 'idle');
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'クラウド同期に失敗しました。');
+        setSyncStatus('error');
+      } finally {
+        syncInFlightRef.current = false;
+        if (queuedSyncRef.current) {
+          queuedSyncRef.current = false;
+          void syncNow();
+        }
+      }
+    },
+    [buildCurrentSyncPayload]
+  );
+
+  const markLocalDirtyAndScheduleSync = useCallback(
+    (opts?: { immediate?: boolean; patchMeta?: Partial<SyncMeta> }) => {
+      localMutationSeqRef.current += 1;
+      const nextMeta: SyncMeta = {
+        ...syncMetaRef.current,
+        ...opts?.patchMeta,
+        hasPendingChanges: true,
+      };
+      syncMetaRef.current = nextMeta;
+      setSyncMeta(nextMeta);
+      saveSyncMeta(nextMeta);
+
+      if (!syncKeyRef.current) return;
+      setSyncStatus('pending');
+
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      if (opts?.immediate) {
+        void syncNow();
+      } else {
+        debounceTimerRef.current = window.setTimeout(() => {
+          debounceTimerRef.current = null;
+          void syncNow();
+        }, 900);
+      }
+    },
+    [syncNow]
+  );
+
+  // Load dataset
   useEffect(() => {
     let active = true;
     fetch('./data/leap-words.json')
@@ -67,9 +223,71 @@ export function App() {
     };
   }, []);
 
+  // Auto-pair via #sync=<CODE> hash or sync existing key on mount + foreground/online
+  useEffect(() => {
+    const hash = window.location.hash;
+    const match = hash.match(/^#sync=([^&]+)/);
+    if (match) {
+      const candidate = normalizeSyncCode(decodeURIComponent(match[1]));
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      if (isValidSyncCode(candidate)) {
+        syncKeyRef.current = candidate;
+        setSyncKey(candidate);
+        saveSyncKey(candidate);
+        void syncNow(candidate);
+      }
+    } else if (syncKeyRef.current) {
+      void syncNow();
+    }
+
+    const onVisibility = () => {
+      if (!document.hidden && syncKeyRef.current) {
+        void syncNow();
+      }
+    };
+    const onOnline = () => {
+      if (syncKeyRef.current) {
+        void syncNow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [syncNow]);
+
+  const handleStartNewSync = async () => {
+    const newCode = generateSyncCode();
+    syncKeyRef.current = newCode;
+    setSyncKey(newCode);
+    saveSyncKey(newCode);
+    await syncNow(newCode);
+  };
+
+  const handleConnectCode = async (rawCode: string) => {
+    const normalized = normalizeSyncCode(rawCode);
+    await checkCloudProfile(normalized);
+    syncKeyRef.current = normalized;
+    setSyncKey(normalized);
+    saveSyncKey(normalized);
+    await syncNow(normalized);
+  };
+
+  const handleDisconnectSync = () => {
+    syncKeyRef.current = '';
+    setSyncKey('');
+    saveSyncKey('');
+    setSyncStatus('unpaired');
+    setSyncError(null);
+  };
+
   const updateSettings = (patch: Partial<UserSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      settingsRef.current = next;
       saveSettings(next);
       soundEngine.configure({
         sfxEnabled: next.sfxEnabled,
@@ -79,6 +297,7 @@ export function App() {
       });
       return next;
     });
+    markLocalDirtyAndScheduleSync({ patchMeta: { settingsUpdatedAt: Date.now() } });
   };
 
   const handleStartGame = (config: GameConfig) => {
@@ -89,6 +308,7 @@ export function App() {
 
   const handleCommitProgress = (nextProgress: ProgressMap, summary: SessionSummary) => {
     const cloned = { ...nextProgress };
+    progressRef.current = cloned;
     setProgress(cloned);
     saveProgress(cloned);
 
@@ -106,20 +326,24 @@ export function App() {
           },
         };
       }
+      statsRef.current = updated;
       saveStats(updated);
       return updated;
     });
 
     setActiveConfig(null);
     setLastSummary(summary);
+    markLocalDirtyAndScheduleSync({ immediate: true });
   };
 
   const handleSaveRange = (start: number, end: number) => {
     setStats((prev) => {
       const next = recordCustomRange(prev, start, end);
+      statsRef.current = next;
       saveStats(next);
       return next;
     });
+    markLocalDirtyAndScheduleSync();
   };
 
   const handleImportBackup = (
@@ -127,19 +351,36 @@ export function App() {
     importedStats: StudyStats,
     importedSettings: UserSettings
   ) => {
+    progressRef.current = importedProgress;
+    statsRef.current = importedStats;
+    settingsRef.current = importedSettings;
     setProgress(importedProgress);
     setStats(importedStats);
     setSettings(importedSettings);
     saveProgress(importedProgress);
     saveStats(importedStats);
     saveSettings(importedSettings);
+    markLocalDirtyAndScheduleSync({
+      immediate: true,
+      patchMeta: { settingsUpdatedAt: Date.now() },
+    });
   };
 
   const handleResetAll = () => {
     clearAllData();
-    setProgress({});
-    setStats(createDefaultStats());
+    const emptyProgress: ProgressMap = {};
+    const freshStats = createDefaultStats();
+    progressRef.current = emptyProgress;
+    statsRef.current = freshStats;
+    settingsRef.current = DEFAULT_SETTINGS;
+    setProgress(emptyProgress);
+    setStats(freshStats);
     setSettings(DEFAULT_SETTINGS);
+    const now = Date.now();
+    markLocalDirtyAndScheduleSync({
+      immediate: true,
+      patchMeta: { resetAt: now, settingsUpdatedAt: now },
+    });
   };
 
   if (loadError) {
@@ -181,6 +422,15 @@ export function App() {
   }
 
   const allAudioOn = settings.bgmEnabled || settings.sfxEnabled;
+  const syncLabel = !syncKey
+    ? '同期'
+    : syncStatus === 'syncing'
+      ? '同期中…'
+      : syncStatus === 'pending'
+        ? '未送信'
+        : syncStatus === 'error'
+          ? '再同期'
+          : '同期済み';
 
   return (
     <div className="app-shell">
@@ -219,6 +469,15 @@ export function App() {
           )}
 
           <div className="header-actions">
+            <Button
+              size="sm"
+              variant={syncKey ? 'secondary' : 'ghost'}
+              aria-label="スマホ・PC同期設定を開く"
+              onClick={() => setSyncModalOpen(true)}
+            >
+              <Cloud size={15} color={syncStatus === 'error' ? 'var(--weak)' : syncKey ? 'var(--brand)' : undefined} />
+              <span>{syncLabel}</span>
+            </Button>
             {canPrompt && (
               <Button size="sm" variant="secondary" onClick={() => void promptInstall()}>
                 <Download size={14} />
@@ -319,6 +578,9 @@ export function App() {
             settings={settings}
             canInstallPwa={canPrompt}
             isInstalledPwa={isInstalled}
+            syncKey={syncKey}
+            syncStatus={syncStatus}
+            onOpenSyncModal={() => setSyncModalOpen(true)}
             onPromptInstall={promptInstall}
             onUpdateSettings={updateSettings}
             onImportBackup={handleImportBackup}
@@ -343,6 +605,19 @@ export function App() {
           </Button>
         </nav>
       )}
+
+      <SyncModal
+        isOpen={syncModalOpen}
+        syncKey={syncKey}
+        syncStatus={syncStatus}
+        lastSyncedAt={syncMeta.lastSyncedAt}
+        syncError={syncError}
+        onClose={() => setSyncModalOpen(false)}
+        onStartNewSync={handleStartNewSync}
+        onConnectCode={handleConnectCode}
+        onSyncNow={() => syncNow()}
+        onDisconnect={handleDisconnectSync}
+      />
     </div>
   );
 }
