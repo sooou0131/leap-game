@@ -1,4 +1,4 @@
-const CACHE_NAME = 'leap-master-v1';
+const CACHE_NAME = 'leap-master-v2';
 const PRECACHE_URLS = [
   './',
   './index.html',
