@@ -140,9 +140,9 @@ export function SyncModal({
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
                   アカウント登録なしで同期コードを発行します。発行されたQRコードをスマホで読み取るか、コードを入力するだけで両方の学習履歴が自動で統合されます。
                 </p>
-                <Button size="lg" disabled={busy} onClick={() => void onStartNewSync()}>
+                <Button size="lg" disabled={busy} onClick={() => void onStartNewSync()} style={{ width: '100%' }}>
                   <Smartphone size={17} />
-                  <span>{busy ? '発行中…' : '同期コードを発行してクラウド同期を開始'}</span>
+                  <span>{busy ? '発行中…' : '同期コードを発行して開始'}</span>
                 </Button>
               </div>
 
@@ -162,13 +162,14 @@ export function SyncModal({
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
                   別の端末に表示されている同期コード（例：LEAP-XXXX-XXXX-XXXX）を入力してください。現在の端末の記録も消さずにマージします。
                 </p>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <Input
                     type="text"
                     value={codeInput}
                     onChange={(e) => setCodeInput(e.target.value)}
-                    placeholder="LEAP-XXXX-XXXX-XXXX"
+                    placeholder="同期コードを入力 (LEAP-…)"
                     aria-label="同期コード"
+                    style={{ flex: '1 1 180px', minWidth: 0 }}
                   />
                   <Button
                     variant="secondary"
